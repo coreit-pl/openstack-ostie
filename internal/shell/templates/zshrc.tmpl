@@ -1,0 +1,34 @@
+{{- /* SPDX-License-Identifier: GPL-3.0-or-later. Copyright (C) 2026 coreIT.pl */ -}}
+{{- template "header" . }}
+
+# Restore the user's ZDOTDIR before sourcing their .zshrc (oh-my-zsh, compinit
+# and history rely on it), then add ostie's function and prompt hook.
+if [[ -n ${OSTIE_ORIG_ZDOTDIR-} ]]; then
+  ZDOTDIR=$OSTIE_ORIG_ZDOTDIR
+else
+  unset ZDOTDIR
+fi
+unset OSTIE_ORIG_ZDOTDIR
+if [[ -f ${ZDOTDIR:-$HOME}/.zshrc ]]; then
+  source "${ZDOTDIR:-$HOME}/.zshrc"
+fi
+
+{{ template "function" . }}
+
+# Prompt prefix "(os:<context>) ". Registered last as a precmd hook so that
+# themes which rebuild PROMPT on every prompt do not drop it. Skipped under
+# starship (use its env_var module) or when OSTIE_NO_PROMPT is set.
+_ostie_prompt() {
+  local _ostie_rc=$?
+  if [[ -z ${OSTIE_NO_PROMPT-} && -z ${STARSHIP_SHELL-} ]]; then
+    local _ostie_p="(os:${OSTIE_CONTEXT}) "
+    if [[ -n ${_ostie_prefix-} && $PROMPT == "$_ostie_prefix"* ]]; then
+      PROMPT=${PROMPT#"$_ostie_prefix"}
+    fi
+    PROMPT=$_ostie_p$PROMPT
+    typeset -g _ostie_prefix=$_ostie_p
+  fi
+  return $_ostie_rc
+}
+autoload -Uz add-zsh-hook
+add-zsh-hook precmd _ostie_prompt

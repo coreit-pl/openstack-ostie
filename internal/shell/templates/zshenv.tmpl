@@ -1,0 +1,22 @@
+{{- /* SPDX-License-Identifier: GPL-3.0-or-later. Copyright (C) 2026 coreIT.pl */ -}}
+{{- template "header" . }}
+
+# ZDOTDIR points to this session directory so that zsh reads ostie's .zshrc.
+# Source the user's .zshenv from the original location first.
+_ostie_session_zdotdir=$ZDOTDIR
+if [[ -n ${OSTIE_ORIG_ZDOTDIR-} ]]; then
+  ZDOTDIR=$OSTIE_ORIG_ZDOTDIR
+else
+  unset ZDOTDIR
+fi
+if [[ -f ${ZDOTDIR:-$HOME}/.zshenv ]]; then
+  source "${ZDOTDIR:-$HOME}/.zshenv"
+fi
+# The user's .zshenv may set ZDOTDIR; remember it for .zshrc.
+if [[ -n ${ZDOTDIR-} ]]; then
+  export OSTIE_ORIG_ZDOTDIR=$ZDOTDIR
+else
+  unset OSTIE_ORIG_ZDOTDIR
+fi
+ZDOTDIR=$_ostie_session_zdotdir
+unset _ostie_session_zdotdir

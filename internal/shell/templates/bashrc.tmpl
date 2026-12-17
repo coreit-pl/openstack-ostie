@@ -1,0 +1,25 @@
+{{- /* SPDX-License-Identifier: GPL-3.0-or-later. Copyright (C) 2026 coreIT.pl */ -}}
+{{- template "header" . }}
+
+if [ -f "$HOME/.bashrc" ]; then
+  . "$HOME/.bashrc"
+fi
+
+{{ template "function" . }}
+
+# Prompt prefix "(os:<context>) ". Runs last in PROMPT_COMMAND so that themes
+# which rebuild PS1 on every prompt do not drop it. Skipped under starship
+# (use its env_var module) or when OSTIE_NO_PROMPT is set.
+_ostie_prompt() {
+  local _ostie_rc=$?
+  if [ -z "${OSTIE_NO_PROMPT:-}" ] && [ -z "${STARSHIP_SHELL:-}" ]; then
+    local _ostie_p="(os:${OSTIE_CONTEXT}) "
+    if [ -n "${_ostie_prefix:-}" ] && [[ $PS1 == "$_ostie_prefix"* ]]; then
+      PS1=${PS1#"$_ostie_prefix"}
+    fi
+    PS1=$_ostie_p$PS1
+    _ostie_prefix=$_ostie_p
+  fi
+  return $_ostie_rc
+}
+PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND$'\n'}_ostie_prompt"
