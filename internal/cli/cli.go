@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/coreit-pl/openstack-ostie/internal/config"
+	"github.com/coreit-pl/openstack-ostie/internal/execx"
 	"github.com/coreit-pl/openstack-ostie/internal/info"
 	"github.com/coreit-pl/openstack-ostie/internal/picker"
 	"github.com/coreit-pl/openstack-ostie/internal/rc"
@@ -42,6 +44,8 @@ type App struct {
 	Pick func(cfg *config.Config, current string) (config.Context, error)
 	// RunSession starts a session shell and returns its exit code.
 	RunSession func(session.RunOptions) (int, error)
+	// Exec runs a command in one or more contexts ("ostie exec").
+	Exec func(execx.Options) (int, error)
 }
 
 // New returns an App wired to the real process environment.
@@ -59,6 +63,7 @@ func New() *App {
 		PromptPassword: session.PromptPassword,
 		Pick:           pick,
 		RunSession:     session.Run,
+		Exec:           execx.Run,
 	}
 }
 
@@ -244,7 +249,47 @@ given context (read from its file). The password is never shown.`,
 		},
 	}
 
-	root.AddCommand(ctxCmd, currentCmd, infoCmd, versionCmd, completionCmd)
+	var exitEarly, passwordStdin bool
+	execCmd := &cobra.Command{
+		Use:   "exec <context|pattern>... [flags] -- <command> [args...]",
+		Short: "Run a command in one or more contexts",
+		Long: `Run a command with the environment of the given contexts, without changing the
+current session. Patterns use glob syntax (*, ?, [...]) and should be quoted.
+With several contexts the command runs once per context, in order, each
+preceded by a "==> <context>" header on stderr.
+
+The password is taken from --password-stdin, else from OS_PASSWORD (always set
+inside a session), else asked for in the terminal.`,
+		Example: `  ostie exec prod-waw -- openstack server list
+  ostie exec 'prod-*' -- openstack quota show
+  pass show openstack | ostie exec '*' --password-stdin -e -- openstack token issue`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			dash := cmd.ArgsLenAtDash()
+			switch {
+			case dash < 0:
+				return usagef(`exec: missing "--" before the command`)
+			case dash == 0:
+				return usagef("exec: no context given")
+			case dash == len(args):
+				return usagef(`exec: no command given after "--"`)
+			}
+			return nil
+		},
+		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+			if cmd.ArgsLenAtDash() >= 0 {
+				return nil, cobra.ShellCompDirectiveDefault
+			}
+			return a.completeContexts(false)(cmd, nil, toComplete)
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dash := cmd.ArgsLenAtDash()
+			return a.runExec(args[:dash], args[dash:], exitEarly, passwordStdin)
+		},
+	}
+	execCmd.Flags().BoolVarP(&exitEarly, "exit-early", "e", false, "stop at the first failing command (multiple contexts)")
+	execCmd.Flags().BoolVar(&passwordStdin, "password-stdin", false, "read the password from the first line of stdin")
+
+	root.AddCommand(ctxCmd, currentCmd, infoCmd, execCmd, versionCmd, completionCmd)
 	return root
 }
 
@@ -477,6 +522,76 @@ func (a *App) runInfo(name string, jsonOut bool) error {
 		a.warn(fmt.Sprintf("file changed since load; %q will reload it", "ostie ctx "+d.Context))
 	}
 	return nil
+}
+
+func (a *App) runExec(patterns, command []string, exitEarly, passwordStdin bool) error {
+	cfg, err := a.config()
+	if err != nil {
+		return err
+	}
+	contexts, err := cfg.Match(patterns)
+	if err != nil {
+		return err
+	}
+	// Load every context first: a broken file aborts before anything runs.
+	loaded := make([]*session.Loaded, 0, len(contexts))
+	for _, c := range contexts {
+		l, err := a.load(c)
+		if err != nil {
+			return err
+		}
+		loaded = append(loaded, l)
+	}
+
+	var password string
+	switch {
+	case passwordStdin:
+		password, err = readLine(a.Stdin)
+		if err != nil {
+			return fmt.Errorf("read password from stdin: %w", err)
+		}
+		if password == "" {
+			return errors.New("empty password on stdin")
+		}
+	case a.Getenv(session.EnvPassword) != "":
+		password = a.Getenv(session.EnvPassword)
+	default:
+		password, err = a.PromptPassword(loaded[0].Result.Env["OS_USERNAME"])
+		if errors.Is(err, session.ErrNoTerminal) {
+			return errors.New("no password: use --password-stdin or run in a terminal")
+		}
+		if err != nil {
+			return err
+		}
+	}
+
+	code, err := a.Exec(execx.Options{
+		Contexts:  loaded,
+		Command:   command,
+		Password:  password,
+		ExitEarly: exitEarly,
+		NullStdin: passwordStdin,
+		Environ:   a.Environ(),
+		Stdin:     a.Stdin,
+		Stdout:    a.Stdout,
+		Stderr:    a.Stderr,
+	})
+	if err != nil {
+		return &exitError{code: max(code, 1), err: err}
+	}
+	if code != 0 {
+		return &exitError{code: code}
+	}
+	return nil
+}
+
+// readLine reads the first line of r without the line ending.
+func readLine(r io.Reader) (string, error) {
+	line, err := bufio.NewReader(r).ReadString('\n')
+	if err != nil && err != io.EOF {
+		return "", err
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r"), nil
 }
 
 // envFromEnviron extracts the OS_* variables except OS_PASSWORD.

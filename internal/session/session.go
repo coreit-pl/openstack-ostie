@@ -168,11 +168,11 @@ func Run(o RunOptions) (int, error) {
 		}
 	}()
 
-	return exitCode(cmd.Wait())
+	return ExitCode(cmd.Wait())
 }
 
-// exitCode converts the result of exec.Cmd.Wait to an exit code.
-func exitCode(err error) (int, error) {
+// ExitCode converts the result of exec.Cmd.Wait to an exit code.
+func ExitCode(err error) (int, error) {
 	if err == nil {
 		return 0, nil
 	}

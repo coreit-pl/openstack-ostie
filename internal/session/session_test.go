@@ -324,18 +324,18 @@ func TestSwitchStateFailureWithdrawsScript(t *testing.T) {
 
 // --- run ---
 
-func TestExitCode(t *testing.T) {
-	if c, err := exitCode(nil); c != 0 || err != nil {
+func TestExitCodeConversion(t *testing.T) {
+	if c, err := ExitCode(nil); c != 0 || err != nil {
 		t.Errorf("nil: %d, %v", c, err)
 	}
-	if c, err := exitCode(exec.Command("sh", "-c", "exit 5").Run()); c != 5 || err != nil {
+	if c, err := ExitCode(exec.Command("sh", "-c", "exit 5").Run()); c != 5 || err != nil {
 		t.Errorf("exit 5: %d, %v", c, err)
 	}
-	if c, err := exitCode(exec.Command("sh", "-c", "kill -TERM $$").Run()); c != 128+15 || err != nil {
+	if c, err := ExitCode(exec.Command("sh", "-c", "kill -TERM $$").Run()); c != 128+15 || err != nil {
 		t.Errorf("SIGTERM: %d, %v", c, err)
 	}
 	other := errors.New("other")
-	if c, err := exitCode(other); c != 1 || err != other {
+	if c, err := ExitCode(other); c != 1 || err != other {
 		t.Errorf("other: %d, %v", c, err)
 	}
 }

@@ -15,7 +15,8 @@ OpenStack password for jan.kowalski: ********
 (os:dev-krk) $ exit                  # koniec sesji — hasło znika razem z nią
 ```
 
-> **Status:** w trakcie implementacji. Pełna specyfikacja zachowania (po angielsku): [SPEC.md](SPEC.md).
+> **Status:** wszystkie funkcje MVP są zaimplementowane; nie opublikowano jeszcze żadnego
+> wydania. Pełna specyfikacja zachowania (po angielsku): [SPEC.md](SPEC.md).
 
 ## Jak to działa
 
@@ -202,6 +203,9 @@ ostie exec '*' -e -- openstack token issue         # -e: stop po pierwszym błę
 - `exec` uruchamia program, nie alias ani funkcję powłoki — w razie potrzeby:
   `ostie exec prod-waw -- zsh -c 'moj_alias'`.
 - `exec` nie zmienia kontekstu bieżącej sesji.
+- Kod wyjścia: taki jak polecenia (przy wielu kontekstach: 0, jeśli wszystkie się
+  powiodły, w przeciwnym razie kod ostatniego nieudanego); 127, gdy polecenia nie
+  znaleziono; Ctrl+C przerywa całą pętlę.
 
 **Skąd `exec` bierze hasło** (w tej kolejności):
 

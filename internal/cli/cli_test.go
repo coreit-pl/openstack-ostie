@@ -9,10 +9,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/coreit-pl/openstack-ostie/internal/config"
+	"github.com/coreit-pl/openstack-ostie/internal/execx"
 	"github.com/coreit-pl/openstack-ostie/internal/session"
 	"github.com/coreit-pl/openstack-ostie/internal/shell"
 )
@@ -39,6 +41,10 @@ type harness struct {
 	runs     []session.RunOptions
 	runCode  int
 	runError error
+
+	execs     []execx.Options
+	execCode  int
+	execError error
 }
 
 func newHarness(t *testing.T) *harness {
@@ -80,6 +86,10 @@ func newHarness(t *testing.T) *harness {
 		RunSession: func(o session.RunOptions) (int, error) {
 			h.runs = append(h.runs, o)
 			return h.runCode, h.runError
+		},
+		Exec: func(o execx.Options) (int, error) {
+			h.execs = append(h.execs, o)
+			return h.execCode, h.execError
 		},
 	}
 	return h
@@ -525,5 +535,148 @@ func TestParseErrorFails(t *testing.T) {
 	h.expectCode(1, "ctx", "bad")
 	if !strings.Contains(h.stderr.String(), "bad.rc:1:") || len(h.runs) != 0 || len(h.prompts) != 0 {
 		t.Errorf("stderr = %q, runs = %d, prompts = %d", h.stderr.String(), len(h.runs), len(h.prompts))
+	}
+}
+
+func execNames(o execx.Options) []string {
+	var names []string
+	for _, l := range o.Contexts {
+		names = append(names, l.Context.Name)
+	}
+	return names
+}
+
+func TestExecUsage(t *testing.T) {
+	h := newHarness(t)
+	h.standardContexts()
+	for _, args := range [][]string{
+		{"exec", "prod", "openstack"},
+		{"exec", "--", "openstack"},
+		{"exec", "prod", "--"},
+		{"exec", "prod", "--bogus", "--", "x"},
+	} {
+		h.expectCode(2, args...)
+	}
+	if len(h.execs) != 0 {
+		t.Error("exec ran despite usage errors")
+	}
+}
+
+func TestExecPatternsAndOptions(t *testing.T) {
+	h := newHarness(t)
+	h.standardContexts()
+	h.rc("prod-krk.rc", "export OS_USERNAME=jan\n")
+	h.env["OS_PASSWORD"] = "env-pw"
+
+	h.expectCode(0, "exec", "prod*", "dev", "-e", "--", "openstack", "server", "list", "--long", "-e")
+	if len(h.execs) != 1 {
+		t.Fatalf("execs = %d", len(h.execs))
+	}
+	o := h.execs[0]
+	if got, want := execNames(o), []string{"dev", "prod", "prod-krk"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("contexts = %v, want %v", got, want)
+	}
+	if !reflect.DeepEqual(o.Command, []string{"openstack", "server", "list", "--long", "-e"}) {
+		t.Errorf("command = %v (flags after -- must be passed through)", o.Command)
+	}
+	if !o.ExitEarly || o.NullStdin || o.Password != "env-pw" || len(h.prompts) != 0 {
+		t.Errorf("options = %+v, prompts = %v", o, h.prompts)
+	}
+
+	h.expectCode(1, "exec", "stage-*", "--", "true")
+	if !strings.Contains(h.stderr.String(), `no context matches "stage-*"`) {
+		t.Errorf("stderr = %q", h.stderr.String())
+	}
+}
+
+func TestExecPasswordSources(t *testing.T) {
+	t.Run("stdin", func(t *testing.T) {
+		h := newHarness(t)
+		h.standardContexts()
+		h.env["OS_PASSWORD"] = "env-pw" // --password-stdin wins
+		h.app.Stdin = strings.NewReader("stdin pw\r\nmore input\n")
+		h.expectCode(0, "exec", "prod", "--password-stdin", "--", "true")
+		if o := h.execs[0]; o.Password != "stdin pw" || !o.NullStdin {
+			t.Errorf("password = %q, NullStdin = %v", o.Password, o.NullStdin)
+		}
+	})
+
+	t.Run("stdin without newline", func(t *testing.T) {
+		h := newHarness(t)
+		h.standardContexts()
+		h.app.Stdin = strings.NewReader("pw")
+		h.expectCode(0, "exec", "prod", "--password-stdin", "--", "true")
+		if h.execs[0].Password != "pw" {
+			t.Errorf("password = %q", h.execs[0].Password)
+		}
+	})
+
+	t.Run("empty stdin", func(t *testing.T) {
+		h := newHarness(t)
+		h.standardContexts()
+		h.expectCode(1, "exec", "prod", "--password-stdin", "--", "true")
+		if !strings.Contains(h.stderr.String(), "empty password on stdin") || len(h.execs) != 0 {
+			t.Errorf("stderr = %q", h.stderr.String())
+		}
+	})
+
+	t.Run("prompt", func(t *testing.T) {
+		h := newHarness(t)
+		h.standardContexts()
+		h.expectCode(0, "exec", "prod", "--", "true")
+		if len(h.prompts) != 1 || h.prompts[0] != "jan" || h.execs[0].Password != "secret" {
+			t.Errorf("prompts = %v, password = %q", h.prompts, h.execs[0].Password)
+		}
+	})
+
+	t.Run("no terminal", func(t *testing.T) {
+		h := newHarness(t)
+		h.standardContexts()
+		h.promptFn = func(string) (string, error) { return "", session.ErrNoTerminal }
+		h.expectCode(1, "exec", "prod", "--", "true")
+		if !strings.Contains(h.stderr.String(), "use --password-stdin or run in a terminal") {
+			t.Errorf("stderr = %q", h.stderr.String())
+		}
+	})
+
+	t.Run("cancelled prompt", func(t *testing.T) {
+		h := newHarness(t)
+		h.standardContexts()
+		h.promptFn = func(string) (string, error) { return "", session.ErrCancelled }
+		h.expectCode(130, "exec", "prod", "--", "true")
+	})
+}
+
+func TestExecResults(t *testing.T) {
+	h := newHarness(t)
+	h.standardContexts()
+	h.env["OS_PASSWORD"] = "pw"
+
+	h.execCode = 5
+	h.expectCode(5, "exec", "*", "--", "false")
+	if h.stderr.Len() != 0 {
+		t.Errorf("unexpected stderr: %q", h.stderr.String())
+	}
+
+	h.execCode, h.execError = 127, errors.New("nope: command not found")
+	h.expectCode(127, "exec", "prod", "--", "nope")
+	if !strings.Contains(h.stderr.String(), "command not found") {
+		t.Errorf("stderr = %q", h.stderr.String())
+	}
+
+	h.rc("bad.rc", "export OS_AUTH_URL=$(x)\n")
+	h.execs = nil
+	h.execCode, h.execError = 0, nil
+	h.expectCode(1, "exec", "*", "--", "true")
+	if len(h.execs) != 0 {
+		t.Error("exec ran although a context failed to load")
+	}
+}
+
+func TestReadLine(t *testing.T) {
+	for in, want := range map[string]string{"a\n": "a", "a\r\nb": "a", "a": "a", "": "", "\n": ""} {
+		if got, err := readLine(strings.NewReader(in)); err != nil || got != want {
+			t.Errorf("readLine(%q) = %q, %v; want %q", in, got, err, want)
+		}
 	}
 }

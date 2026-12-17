@@ -15,7 +15,8 @@ OpenStack password for jan.kowalski: ********
 (os:dev-krk) $ exit                  # end of session — the password goes away with it
 ```
 
-> **Status:** work in progress. Full behaviour specification: [SPEC.md](SPEC.md).
+> **Status:** all MVP features are implemented; no release has been published yet.
+> Full behaviour specification: [SPEC.md](SPEC.md).
 
 ## How it works
 
@@ -202,6 +203,9 @@ ostie exec '*' -e -- openstack token issue         # -e: stop at the first failu
 - `exec` runs a program, not a shell alias or function — if needed:
   `ostie exec prod-waw -- zsh -c 'my_alias'`.
 - `exec` does not change the context of the current session.
+- Exit code: that of the command (with several contexts: 0 if all succeeded, otherwise
+  that of the last failing one); 127 if the command is not found; Ctrl+C stops the
+  whole loop.
 
 **Where `exec` gets the password from** (in this order):
 

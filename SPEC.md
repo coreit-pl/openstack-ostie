@@ -178,7 +178,13 @@ ostie exec <ctx|pattern> [<ctx|pattern>...] [-e|--exit-early] [--password-stdin]
 - Runs `<cmd>` directly (no shell) with the environment: current environment
   **minus all `OS_*`**, **plus** the context variables, **plus** `OS_PASSWORD`.
   Does not change the context of the current session.
-- Also sets `OSTIE_CONTEXT=<name>` for the command.
+- Also sets `OSTIE_CONTEXT=<name>` for the command. Other session variables
+  (`OSTIE_SESSION_DIR`, …) are passed through unchanged; `ostie ctx` run by the command
+  therefore counts as a nested shell (§5.5) and cannot change the session.
+- All matched contexts are loaded before anything runs: a context that fails to parse
+  aborts with exit code 1. The command is resolved in `$PATH` once, up front: not
+  found → `ostie: <cmd>: command not found`, exit code **127**; found but cannot be
+  executed → exit code **126** (shell conventions).
 - Arguments before `--` are context names or glob patterns (`*`, `?`, `[...]`,
   `path.Match` against the context name). The resulting list is de-duplicated and
   sorted. A pattern with no matches → error, exit code 1.
@@ -193,12 +199,16 @@ signals and the exit code belong directly to the command.
 - by default all run; `ostie` exits 0 if all succeeded, otherwise with the code of the
   last failed command,
 - `-e` / `--exit-early` — stop after the first non-zero exit code (that code is returned),
-- Ctrl+C interrupts the current command and the **whole** loop.
+- Ctrl+C interrupts the current command and the **whole** loop (exit code 130);
+  SIGTERM/SIGHUP received by `ostie` are forwarded to the running command and also end
+  the loop (128+N). A command killed by a signal on its own (not via `ostie`) only
+  counts as a failure (128+N) and the loop continues,
+- with multiple contexts the commands share stdin (the first one may consume it).
 
 **Password source** (first match wins):
 
 1. `--password-stdin` — first line of stdin (without the trailing `\n`/`\r\n`);
-   stdin is then not passed to the command.
+   the command then gets `/dev/null` as stdin. An empty first line → error.
 2. `OS_PASSWORD` present in the environment (inside an ostie session — always;
    outside — if someone set it, e.g. in CI).
 3. Interactive prompt on **`/dev/tty`** (not stdin — pipes to the command work normally).
@@ -455,6 +465,8 @@ session.
 | 0 | success |
 | 1 | error (unknown context, parser error, no password, …) |
 | 2 | usage error (flags, arguments) |
+| 126 | `exec`: the command was found but could not be executed |
+| 127 | `exec`: command not found |
 | 130 | cancelled by the user (Esc/Ctrl+C in the TUI or at the password prompt) |
 | other | propagated exit code of the session shell or the `exec` command |
 
