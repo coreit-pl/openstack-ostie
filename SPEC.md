@@ -1,0 +1,471 @@
+# ostie — specification
+
+Status: **approved for implementation (MVP)**
+Document version: 1.1 (2026-12-17)
+Repository / Go module: `github.com/coreit-pl/openstack-ostie`
+License: GPL-3.0-or-later, Copyright (C) 2026 coreIT.pl (see §11)
+
+## 1. Goal
+
+`ostie` is a tool for working with multiple OpenStack environments, modelled after
+[kubie](https://github.com/sbstp/kubie). It replaces manual `source file-openrc.sh`:
+
+- opens a **subshell** with a context (RC file) loaded,
+- asks for the password **once per session** — the password is shared by all contexts,
+- lets you **switch context** inside the session via a TUI (fuzzy finder) without
+  asking for the password again,
+- exposes the context name to the prompt (starship or a `PS1` prefix),
+- runs commands in one or many contexts (`exec`).
+
+### Assumptions
+
+- Public open-source project on GitHub: `github.com/coreit-pl/openstack-ostie`.
+  The binary is called `ostie`; `go install github.com/coreit-pl/openstack-ostie/cmd/ostie@latest`.
+- RC files come from Horizon (Identity v3 format, example in §4.1).
+- The login (`OS_USERNAME`) and password are the same in all contexts.
+- The main consumer is the `openstack` CLI, but since plain `OS_*` variables are
+  exported, any tool reading them works.
+- Supported shells: **zsh** and **bash**. Platforms: Linux (primary), macOS.
+- Implementation language: **Go**, the result is a single static binary.
+
+### Out of MVP scope
+
+- `clouds.yaml` (neither used nor modified),
+- keyring / on-disk password cache,
+- the fish shell,
+- context colours,
+- password verification via `openstack token issue`.
+
+## 2. Files and directories
+
+### 2.1 Configuration directory
+
+```
+${OSTIE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/openstack}
+```
+
+`OSTIE_DIR` is mainly for tests and unusual setups.
+
+### 2.2 Context discovery
+
+- A context is every **regular file or symlink to a file** in the configuration
+  directory (non-recursive) whose name matches:
+  - `*.rc` → context name = file name without `.rc`,
+  - `*-openrc.sh` → context name = file name without `-openrc.sh`.
+- Other files (`clouds.yaml`, `secure.yaml`, …) are ignored.
+- If two files yield the same context name (e.g. `a.rc` and `a-openrc.sh`), `ostie`
+  reports an error naming both files.
+- Contexts are sorted alphabetically.
+
+### 2.3 Default context — `default.rc`
+
+| State of `default.rc` | Behaviour |
+|---|---|
+| symlink to another context file | the default context is the symlink **target**; a `default` entry does **not** appear in the list; the prompt and `current` show the target name (e.g. `prod-waw`) |
+| symlink to a file outside the directory | treated as a regular file (context `default`) |
+| regular file | a full context named `default`, which is also the default |
+| missing | no default context — starting a session opens the TUI |
+| broken symlink | error with a clear message |
+
+### 2.4 Login consistency
+
+While discovering contexts `ostie` compares `OS_USERNAME` across all files. If they
+differ, it prints a **warning** on stderr (the shared password will probably not
+work), but does not abort.
+
+## 3. Commands
+
+| Command | Description |
+|---|---|
+| `ostie` | start a session (outside a session) or alias of `ostie ctx` (inside a session) |
+| `ostie ctx [name\|-]` | choose / switch context |
+| `ostie current` | name of the current context |
+| `ostie info [name] [--json]` | context details |
+| `ostie exec <ctx\|pattern>... [-e] [--password-stdin] -- <cmd> [args...]` | command in another context / contexts |
+| `ostie completion zsh\|bash` | completion script |
+| `ostie version` | version, copyright and short license notice |
+
+### 3.1 `ostie` (no arguments)
+
+- **Outside a session:**
+  - `default.rc` exists → password prompt → session with the default context,
+  - no `default.rc` → TUI → password prompt → session with the chosen context.
+- **Inside a session:** behaves exactly like `ostie ctx` (nesting = switching).
+
+The order is always **context selection first, then the password** — cancelling the
+TUI does not force you to type the password.
+
+### 3.2 `ostie ctx`
+
+| Invocation | Outside a session | Inside a session |
+|---|---|---|
+| `ostie ctx` | TUI → password → new session | TUI → switch (no password) |
+| `ostie ctx <name>` | password → new session | switch immediately |
+| `ostie ctx -` | error (no previous context) | go back to the previous context |
+
+- Unknown name → error listing available contexts, exit code 1.
+- Cancelling the TUI (Esc / Ctrl+C) → nothing changes, exit code 130.
+- Switching to the already active context → variables are reloaded from the file
+  (useful after editing the RC file).
+
+### 3.3 `ostie current`
+
+- Inside a session: prints `$OSTIE_CONTEXT`, exit code 0.
+- Outside a session: prints nothing, exit code 1.
+
+### 3.4 `ostie info`
+
+- `ostie info` (inside a session) — details of the **current** context read from the
+  **environment** (describes the actual state of the shell).
+- `ostie info <name>` — details of any context read **from the file**, without
+  switching; works outside a session too.
+- `ostie info` outside a session without a name — error, exit code 1.
+
+Text format:
+
+```
+Context:   prod-waw
+File:      ~/.config/openstack/prod-waw.rc
+Auth URL:  https://apiserver
+Project:   masked (1234567890)
+Domain:    user=Default, project=default
+User:      jan.kowalski
+Region:    krk
+Interface: public
+Password:  set
+```
+
+- The password is **never** displayed — only `set` / `not set`
+  (always `not set` for `info <name>` outside a session).
+- Empty or absent fields are omitted; other `OS_*` variables not in the list above are
+  printed at the end as `OS_X: value`.
+- **Stale environment:** if the RC file of the current context changed since it was
+  loaded (comparison of the SHA-256 sum stored in the session directory), `info` prints
+  a warning: `file changed since load — "ostie ctx <name>" will reload it`.
+- `--json` — the same data as a JSON object (keys = `OS_*` variable names plus
+  `context`, `file`, `password_set`, `stale`).
+
+The same rendering function is used for the TUI preview pane (§6).
+
+### 3.5 `ostie exec`
+
+```
+ostie exec <ctx|pattern> [<ctx|pattern>...] [-e|--exit-early] [--password-stdin] -- <cmd> [args...]
+```
+
+- Runs `<cmd>` directly (no shell) with the environment: current environment
+  **minus all `OS_*`**, **plus** the context variables, **plus** `OS_PASSWORD`.
+  Does not change the context of the current session.
+- Also sets `OSTIE_CONTEXT=<name>` for the command.
+- Arguments before `--` are context names or glob patterns (`*`, `?`, `[...]`,
+  `path.Match` against the context name). The resulting list is de-duplicated and
+  sorted. A pattern with no matches → error, exit code 1.
+- Missing `--` or missing command → usage error, exit code 2.
+
+**Single context:** the `ostie` process is replaced by the command (`execve`) —
+signals and the exit code belong directly to the command.
+
+**Multiple contexts:**
+- contexts run **sequentially**,
+- each is preceded by a header on **stderr**: `==> <name>`,
+- by default all run; `ostie` exits 0 if all succeeded, otherwise with the code of the
+  last failed command,
+- `-e` / `--exit-early` — stop after the first non-zero exit code (that code is returned),
+- Ctrl+C interrupts the current command and the **whole** loop.
+
+**Password source** (first match wins):
+
+1. `--password-stdin` — first line of stdin (without the trailing `\n`/`\r\n`);
+   stdin is then not passed to the command.
+2. `OS_PASSWORD` present in the environment (inside an ostie session — always;
+   outside — if someone set it, e.g. in CI).
+3. Interactive prompt on **`/dev/tty`** (not stdin — pipes to the command work normally).
+4. No terminal → error `no password: use --password-stdin or run in a terminal`,
+   exit code 1.
+
+There is deliberately **no** `--password <password>` flag (leaks via `ps` and shell
+history).
+
+Documentation note: `exec` runs a program, not a shell alias or function — for those
+use `-- zsh -c '...'`.
+
+### 3.6 `ostie completion`
+
+Generates a completion script for zsh or bash. Commands, flags and context names
+(dynamically, from the configuration directory) for `ctx`, `info`, `exec` are completed.
+
+## 4. RC file parser
+
+The RC file is **never executed**. The parser reads it line by line and matches known
+patterns. Even a modified or malicious file cannot run any code.
+
+### 4.1 Reference format (Horizon, Identity v3)
+
+```bash
+#!/usr/bin/env bash
+# (comments)
+export OS_AUTH_URL=https://apiserver
+export OS_PROJECT_ID=1234567890
+export OS_PROJECT_NAME="masked"
+export OS_USER_DOMAIN_NAME="Default"
+if [ -z "$OS_USER_DOMAIN_NAME" ]; then unset OS_USER_DOMAIN_NAME; fi
+export OS_PROJECT_DOMAIN_ID="default"
+if [ -z "$OS_PROJECT_DOMAIN_ID" ]; then unset OS_PROJECT_DOMAIN_ID; fi
+unset OS_TENANT_ID
+unset OS_TENANT_NAME
+export OS_USERNAME="jan.kowalski"
+echo "Please enter your OpenStack Password for project $OS_PROJECT_NAME as user $OS_USERNAME: "
+read -sr OS_PASSWORD_INPUT
+export OS_PASSWORD=$OS_PASSWORD_INPUT
+export OS_REGION_NAME="krk"
+if [ -z "$OS_REGION_NAME" ]; then unset OS_REGION_NAME; fi
+export OS_INTERFACE=public
+export OS_IDENTITY_API_VERSION=3
+```
+
+### 4.2 Rules
+
+Before matching: strip `\r` at the end of the line (CRLF) and surrounding whitespace.
+
+| # | Pattern | Action |
+|---|---|---|
+| 1 | empty line, comment `#…` (including shebang) | skip |
+| 2 | any line containing `OS_PASSWORD` | **always skip** (including a hard-coded password) |
+| 3 | `export OS_X=value` | accept |
+| 4 | `export OS_X="value"` | accept; `\"` and `\\` supported inside |
+| 5 | `export OS_X='value'` | accept literally |
+| 6 | `if [ -z "$OS_X" ]; then unset OS_X; fi` | skip (rule 11 implements this generally) |
+| 7 | `unset OS_X [OS_Y…]` | skip (all `OS_*` are cleared on load anyway) |
+| 8 | `echo …`, `read …` | skip |
+| 9 | value containing `$` or `` ` `` (except rule 2) | **error** with line number — nothing is expanded or executed |
+| 10 | `export X=…` where `X` does not start with `OS_` | warning, variable ignored |
+| 11 | `OS_*` variable with an empty value | not exported |
+| 12 | any other line | warning with line number, loading continues |
+| 13 | the same variable defined more than once | the last definition wins |
+
+Warnings go to stderr in the format `ostie: <file>:<line>: <description>`.
+An error (rule 9) prevents the given context from loading.
+
+The variable name must match `^[A-Za-z_][A-Za-z0-9_]*$`.
+
+## 5. Session
+
+### 5.1 Session start
+
+1. Choose the context (default / argument / TUI) and parse the file.
+2. Password prompt on `/dev/tty` without echo:
+   `OpenStack password for <OS_USERNAME>: ` (without the login if `OS_USERNAME` is absent).
+   Empty password → ask again; Ctrl+C → exit, code 130.
+3. Create the session directory (mode `0700`):
+   `${XDG_RUNTIME_DIR:-$TMPDIR}/ostie-<pid>/` (fallback `os.TempDir()`).
+4. Generate the shell startup files (§5.3).
+5. Start the shell from `$SHELL` (zsh or bash; anything else → error) as a child
+   process; `ostie` waits for it to exit.
+6. On exit: remove the session directory (also on SIGINT/SIGTERM/SIGHUP) and exit with
+   the shell's exit code.
+
+**Shell environment:** the parent's environment **minus all `OS_*`**, plus the context
+variables, plus `OS_PASSWORD`, plus the `OSTIE_*` variables (§5.2). The password is
+passed **only through the process environment** — it never ends up in any file.
+
+### 5.2 Session variables
+
+| Variable | Meaning |
+|---|---|
+| `OSTIE_SESSION_DIR` | session directory; its presence = "we are in a session" |
+| `OSTIE_SHELL_PID` | PID of the session shell (detecting a nested shell, §5.5) |
+| `OSTIE_CONTEXT` | name of the current context |
+| `OSTIE_PREV_CONTEXT` | name of the previous context (for `ctx -`); empty at start |
+
+The session directory contains:
+
+| File | Contents |
+|---|---|
+| `zsh/.zshenv`, `zsh/.zshrc` or `bashrc` | shell startup files |
+| `env` | temporary context switch file (§5.4), removed after being sourced |
+| `state.json` | context name, file path and SHA-256 sum at load time |
+
+### 5.3 Startup files
+
+Templates embedded in the binary (`embed` + `text/template`).
+
+**bash** — shell started as `bash --rcfile <session>/bashrc -i`. The file:
+1. sources `~/.bashrc` (if it exists),
+2. defines the `ostie` function (§5.4),
+3. if the prompt is not managed by starship — prepends `(os:$OSTIE_CONTEXT) ` to `PS1`
+   (dynamically, so that switching updates the prompt).
+
+**zsh** — `ZDOTDIR=<session>/zsh`, original `ZDOTDIR` remembered in
+`OSTIE_ORIG_ZDOTDIR` (defaults to `$HOME`). Files:
+1. `.zshenv` sources `$OSTIE_ORIG_ZDOTDIR/.zshenv`,
+2. `.zshrc` restores `ZDOTDIR=$OSTIE_ORIG_ZDOTDIR` (compatibility with oh-my-zsh and
+   plugins), sources `$ZDOTDIR/.zshrc`, then defines the `ostie` function and the
+   optional prompt prefix (`PROMPT`, with `setopt PROMPT_SUBST`).
+3. `HISTFILE` is not changed — history goes to the user's normal file.
+
+**Prompt:** when starship is detected (`STARSHIP_SHELL` set after sourcing the user's
+rc), `ostie` does not modify the prompt. Starship configuration — see [README.md](README.md#prompt).
+The prefix can be disabled with `OSTIE_NO_PROMPT=1`.
+
+### 5.4 Switching context inside a session
+
+A child process cannot change the shell's environment, so inside a session `ostie` is
+a **shell function** defined in the startup files:
+
+```sh
+ostie() {
+  command ostie "$@"
+  local rc=$?
+  if [ -f "$OSTIE_SESSION_DIR/env" ]; then
+    . "$OSTIE_SESSION_DIR/env"
+    rm -f "$OSTIE_SESSION_DIR/env"
+  fi
+  return $rc
+}
+```
+
+On switch the binary:
+1. chooses and parses the new context,
+2. writes `env`: `unset` of every currently set `OS_*` variable **except
+   `OS_PASSWORD`**, then `export` of the new context's variables and of
+   `OSTIE_PREV_CONTEXT` and `OSTIE_CONTEXT`. Values are single-quoted
+   (`'` → `'\''`); the parser guarantees there is no `$` or `` ` ``.
+3. updates `state.json`.
+
+The change takes effect immediately, also within one line:
+`ostie ctx prod && openstack server list`.
+
+### 5.5 Nested shell
+
+If another shell (`zsh`, `bash`) was started manually inside a session, the `ostie`
+function does not exist there, while `OSTIE_SESSION_DIR` is inherited. The binary
+detects this by comparing `getppid()` with `OSTIE_SHELL_PID`:
+
+- equal → normal switch (§5.4),
+- different → behave as **outside a session** (new, nested session), but take the
+  password from `OS_PASSWORD` without prompting.
+
+`exec`, `current` and `info` do not need the function and work in both cases.
+
+## 6. TUI
+
+- Library: `github.com/ktr0731/go-fuzzyfinder` — works without fzf installed.
+- List of context names, fuzzy search, current context marked with `*`.
+- Preview pane: rendered `info` of the highlighted context (from the file).
+- The interface is drawn on `/dev/tty`.
+- If there is exactly one context — it is chosen without the TUI.
+- No contexts → error explaining where to put RC files.
+
+## 7. Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 1 | error (unknown context, parser error, no password, …) |
+| 2 | usage error (flags, arguments) |
+| 130 | cancelled by the user (Esc/Ctrl+C in the TUI or at the password prompt) |
+| other | propagated exit code of the session shell or the `exec` command |
+
+## 8. Security
+
+- Password: read from `/dev/tty` without echo, kept only in memory and in the
+  environment of session processes; never written to files, logs or arguments.
+- A process environment is visible in `/proc/<pid>/environ` only to its owner and
+  root — an acceptable trade-off.
+- RC files are not executed (§4).
+- Session directory `0700`, files `0600`.
+
+## 9. Project layout
+
+```
+cmd/ostie/main.go
+internal/config/    # configuration directory, context discovery, default.rc
+internal/rc/        # RC file parser
+internal/session/   # session directory, starting the shell, cleanup, signals, state.json
+internal/shell/     # zsh/bash startup file templates, env file generation
+internal/picker/    # TUI
+internal/info/      # info rendering (text/JSON)
+internal/execx/     # ostie exec
+internal/version/   # Version, Commit, Date — set via -ldflags at build time
+testdata/           # sample RC files
+```
+
+Dependencies: `github.com/spf13/cobra` (CLI + completion), `golang.org/x/term`
+(password), `github.com/ktr0731/go-fuzzyfinder` (TUI).
+
+Code identifiers (variables, functions, types), comments, documentation and program
+messages are in English. The README has a Polish translation (`README.pl.md`).
+
+## 10. Tests (MVP minimum)
+
+**Parser:**
+- the reference file from §4.1 → expected set of variables,
+- empty region → variable omitted,
+- single and double quotes, escaping inside double quotes,
+- `$` or `` ` `` in a value → error with line number,
+- hard-coded password → skipped,
+- unknown line → warning,
+- CRLF,
+- non-`OS_*` variable → warning.
+
+**Context discovery:**
+- `*.rc` and `*-openrc.sh`, other files ignored,
+- name conflict,
+- `default.rc`: symlink, regular file, missing, broken symlink,
+- different `OS_USERNAME` → warning.
+
+**Shell/session:**
+- generating the `env` file (unset + export, quoting),
+- pattern matching in `exec`,
+- integration test (zsh and bash, if available): start a session with the password
+  supplied by the test, `ostie ctx <other>` inside the session, check `OS_*` and that
+  `OS_PASSWORD` is preserved.
+
+## 11. License and copyright
+
+- License: **GPL-3.0-or-later**; full text in `LICENSE` (verbatim, unmodified).
+- Copyright holder: **coreIT.pl**.
+- Every source file starts with:
+
+  ```go
+  // SPDX-License-Identifier: GPL-3.0-or-later
+  // Copyright (C) 2026 coreIT.pl
+  ```
+
+  (shell templates and other text files: the same two lines as `#` comments).
+- `ostie version` prints, besides the version (`ostie <version> (<commit>, <date>)`;
+  without ldflags the version comes from Go build info — set by `go install …@vX.Y.Z` —
+  and falls back to `dev` for local builds):
+
+  ```
+  Copyright (C) 2026 coreIT.pl
+  License GPL-3.0-or-later <https://www.gnu.org/licenses/gpl-3.0.html>
+  This is free software; there is NO WARRANTY, to the extent permitted by law.
+  ```
+
+- Trademarks: the names "ostie" and "coreIT.pl" are not licensed (GPL-3.0 §7(e));
+  see README, section *Trademarks*.
+- Dependencies must be GPL-3.0-compatible (current: cobra — Apache-2.0,
+  golang.org/x/term — BSD-3-Clause, go-fuzzyfinder — MIT). GPL-2.0-only code must not
+  be added (incompatible with Apache-2.0 dependencies).
+- External contributions: no CLA for now. If dual licensing (GPL + commercial) is ever
+  considered, a CLA must be introduced before accepting contributions whose authors
+  would otherwise have to be asked for relicensing consent.
+
+## 12. Releases and distribution
+
+- Versioning: Semantic Versioning, git tags `vX.Y.Z`; tags with a pre-release suffix
+  (`v1.0.0-rc.1`) are published as GitHub pre-releases.
+- Build and publishing: GoReleaser v2 (`.goreleaser.yaml`), run by GitHub Actions
+  (`.github/workflows/release.yml`) on tag push; `go test ./...` must pass first.
+- Targets: `linux` and `darwin`, `amd64` and `arm64`; `CGO_ENABLED=0`, `-trimpath`,
+  reproducible timestamps (`mod_timestamp` = commit time).
+- Artifacts: `ostie_<version>_<os>_<arch>.tar.gz` containing `ostie`, `LICENSE`,
+  `README.md`, `README.pl.md`; `checksums.txt` (SHA-256).
+- Version metadata injected with
+  `-X github.com/coreit-pl/openstack-ostie/internal/version.{Version,Commit,Date}`.
+- Also installable with
+  `go install github.com/coreit-pl/openstack-ostie/cmd/ostie@latest`
+  (version is then reported from Go build info when ldflags are absent).
+- Out of MVP scope: Homebrew tap, Linux packages (deb/rpm), artifact signing
+  (cosign) and SBOM — GoReleaser supports all of them when needed.

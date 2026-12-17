@@ -1,0 +1,11 @@
+# build artifacts
+/ostie
+/dist/
+*.test
+*.out
+coverage.*
+
+# editors
+.idea/
+.vscode/
+*.swp

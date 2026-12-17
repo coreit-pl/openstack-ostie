@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 coreIT.pl
+#
+# GoReleaser configuration — https://goreleaser.com
+# Local dry run: goreleaser release --snapshot --clean
+version: 2
+
+project_name: ostie
+
+builds:
+  - id: ostie
+    main: ./cmd/ostie
+    binary: ostie
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/coreit-pl/openstack-ostie/internal/version.Version={{ .Version }}
+      - -X github.com/coreit-pl/openstack-ostie/internal/version.Commit={{ .ShortCommit }}
+      - -X github.com/coreit-pl/openstack-ostie/internal/version.Date={{ .CommitDate }}
+    # Reproducible builds: file timestamps taken from the commit.
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: ostie
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - README.pl.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+      - "^chore:"
+
+release:
+  github:
+    owner: coreit-pl
+    name: openstack-ostie
+  # Tags like v1.0.0-rc.1 are published as pre-releases.
+  prerelease: auto
