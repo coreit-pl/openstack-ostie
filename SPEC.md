@@ -281,17 +281,28 @@ The variable name must match `^[A-Za-z_][A-Za-z0-9_]*$`.
 1. Choose the context (default / argument / TUI) and parse the file.
 2. Password prompt on `/dev/tty` without echo:
    `OpenStack password for <OS_USERNAME>: ` (without the login if `OS_USERNAME` is absent).
-   Empty password → ask again; Ctrl+C → exit, code 130.
-3. Create the session directory (mode `0700`):
-   `${XDG_RUNTIME_DIR:-$TMPDIR}/ostie-<pid>/` (fallback `os.TempDir()`).
+   Empty password → ask again; Ctrl+C, or Ctrl+D on an empty line → exit, code 130;
+   no terminal → error. The terminal is put in **raw mode** for the prompt (rather than
+   only disabling echo), so Ctrl+C arrives as input and the terminal is always restored
+   instead of the process being killed with echo off. Backspace (UTF-8 aware) and
+   Ctrl+U (clear line) work; arrow keys and other escape sequences are ignored.
+3. Create the session directory (mode `0700`) with an unpredictable name
+   (`os.MkdirTemp`, safe in a shared `/tmp`): `<base>/ostie-<pid>-<random>/`, where
+   `<base>` is `$XDG_RUNTIME_DIR` if it is an absolute path to an existing directory,
+   otherwise the system temporary directory (`$TMPDIR`, else `/tmp`).
 4. Generate the shell startup files (§5.3).
 5. Start the shell from `$SHELL` (zsh or bash; anything else → error) as a child
    process; `ostie` waits for it to exit.
-6. On exit: remove the session directory (also on SIGINT/SIGTERM/SIGHUP) and exit with
-   the shell's exit code.
+6. While the shell runs, `ostie` ignores SIGINT and SIGQUIT (they belong to the shell)
+   and forwards SIGTERM and SIGHUP to it.
+7. On exit: remove the session directory (also after a forwarded signal or a failed
+   start) and exit with the shell's exit code (128+N if it was killed by signal N).
 
-**Shell environment:** the parent's environment **minus all `OS_*`**, plus the context
-variables, plus `OS_PASSWORD`, plus the `OSTIE_*` variables (§5.2). The password is
+**Shell environment:** the parent's environment **minus all `OS_*`** and minus session
+variables possibly inherited from an outer session (`OSTIE_SESSION_DIR`,
+`OSTIE_SHELL_PID`, `OSTIE_CONTEXT`, `OSTIE_PREV_CONTEXT`, `OSTIE_ORIG_ZDOTDIR`; user
+settings like `OSTIE_DIR` and `OSTIE_NO_PROMPT` are kept), plus the context variables,
+plus `OS_PASSWORD`, plus the session variables (§5.2). The password is
 passed **only through the process environment** — it never ends up in any file.
 
 ### 5.2 Session variables
@@ -390,7 +401,11 @@ On switch the binary:
    variables are not cleared (they are not visible to `openstack` either).
 3. writes `env` **atomically** (temporary file + rename in the session directory), so
    the shell never sources a partial file,
-4. updates `state.json`.
+4. updates `state.json` (also atomically); if that fails, `env` is removed again and
+   the switch is withdrawn, so the state always matches what the shell loads.
+
+The RC file is read once per load; the SHA-256 in `state.json` is computed from the same
+bytes that were parsed.
 
 The change takes effect immediately, also within one line:
 `ostie ctx prod && openstack server list`.
@@ -404,6 +419,11 @@ detects this by comparing `getppid()` with `OSTIE_SHELL_PID`:
 - equal → normal switch (§5.4),
 - different → behave as **outside a session** (new, nested session), but take the
   password from `OS_PASSWORD` without prompting.
+
+The same applies when the function runs in a subshell (e.g. `ostie ctx x | cat` in bash,
+or `( ostie ctx x )`): a switch there could not affect the interactive shell anyway.
+`OSTIE_SESSION_DIR` pointing to a directory that no longer exists counts as **not** in a
+session.
 
 `exec`, `current` and `info` do not need the function and work in both cases.
 
@@ -507,8 +527,8 @@ messages are in English. The README has a Polish translation (`README.pl.md`).
 
 - Trademarks: the names "ostie" and "coreIT.pl" are not licensed (GPL-3.0 §7(e));
   see README, section *Trademarks*.
-- Dependencies must be GPL-3.0-compatible (current: cobra — Apache-2.0,
-  golang.org/x/term — BSD-3-Clause, go-fuzzyfinder — MIT). GPL-2.0-only code must not
+- Dependencies must be GPL-3.0-compatible (current: golang.org/x/term and
+  golang.org/x/sys — BSD-3-Clause; planned: cobra — Apache-2.0, go-fuzzyfinder — MIT). GPL-2.0-only code must not
   be added (incompatible with Apache-2.0 dependencies).
 - External contributions: no CLA for now. If dual licensing (GPL + commercial) is ever
   considered, a CLA must be introduced before accepting contributions whose authors

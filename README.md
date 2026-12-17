@@ -36,7 +36,7 @@ OpenStack password for jan.kowalski: ********
 - Linux or macOS,
 - zsh or bash,
 - the `openstack` CLI (or other tools reading `OS_*` variables),
-- to build from source: Go 1.23+.
+- to build from source: Go 1.26+.
 
 fzf is **not** required — the TUI is built in.
 
