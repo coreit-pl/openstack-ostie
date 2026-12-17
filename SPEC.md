@@ -104,7 +104,8 @@ reported when the context is loaded).
 | `ostie info [name] [--json]` | context details |
 | `ostie exec <ctx\|pattern>... [-e] [--password-stdin] -- <cmd> [args...]` | command in another context / contexts |
 | `ostie completion zsh\|bash` | completion script |
-| `ostie version` | version, copyright and short license notice |
+| `ostie version`, `ostie --version` / `-v` | version, copyright and short license notice |
+| `ostie help [command]`, `--help` / `-h` | help |
 
 ### 3.1 `ostie` (no arguments)
 
@@ -266,7 +267,7 @@ and surrounding whitespace.
 | 13 | the same variable defined more than once | the last definition wins (a later empty definition removes the variable) |
 | 14 | unsupported syntax in an `OS_*` value: unterminated quote, text after the value other than a whitespace-separated `#` comment (e.g. `"a"b`, `a b`, `a; cmd`), or `" ' \ ; & \| < > ( ) { }` in an unquoted value | **error** with line number |
 
-Warnings go to stderr in the format `ostie: <file>:<line>: <description>`.
+Warnings go to stderr in the format `ostie: warning: <file>:<line>: <description>`.
 An error (rules 9 and 14) prevents the given context from loading. Lines are matched
 in the order: rule 1, 2, 8, 7, 6, 3–5/10. Consequently a plain assignment without
 `export` (`OS_X=value`) falls under rule 12 (warning), and an `export` of a non-`OS_*`
@@ -446,6 +447,10 @@ session.
 | 130 | cancelled by the user (Esc/Ctrl+C in the TUI or at the password prompt) |
 | other | propagated exit code of the session shell or the `exec` command |
 
+Errors are printed to stderr as `ostie: <message>`; usage errors add
+`Run 'ostie --help' for usage.`. A non-zero exit code propagated from the session shell
+prints nothing.
+
 ## 8. Security
 
 - Password: read from `/dev/tty` without echo, kept only in memory and in the
@@ -516,8 +521,10 @@ messages are in English. The README has a Polish translation (`README.pl.md`).
 
   (shell templates and other text files: the same two lines as `#` comments).
 - `ostie version` prints, besides the version (`ostie <version> (<commit>, <date>)`;
-  without ldflags the version comes from Go build info — set by `go install …@vX.Y.Z` —
-  and falls back to `dev` for local builds):
+  without ldflags the version comes from Go build info — the module version set by
+  `go install …@vX.Y.Z`, or for a local build in a git checkout the pseudo-version and
+  VCS revision/time stamped by Go (e.g. `v0.0.0-20261217191759-11abe913be25+dirty`) —
+  and falls back to `dev`):
 
   ```
   Copyright (C) 2026 coreIT.pl
@@ -527,9 +534,12 @@ messages are in English. The README has a Polish translation (`README.pl.md`).
 
 - Trademarks: the names "ostie" and "coreIT.pl" are not licensed (GPL-3.0 §7(e));
   see README, section *Trademarks*.
-- Dependencies must be GPL-3.0-compatible (current: golang.org/x/term and
-  golang.org/x/sys — BSD-3-Clause; planned: cobra — Apache-2.0, go-fuzzyfinder — MIT). GPL-2.0-only code must not
-  be added (incompatible with Apache-2.0 dependencies).
+- Dependencies must be GPL-3.0-compatible. Current: github.com/spf13/cobra —
+  Apache-2.0, github.com/spf13/pflag — BSD-3-Clause, golang.org/x/term and
+  golang.org/x/sys — BSD-3-Clause (github.com/inconshreveable/mousetrap — Apache-2.0 —
+  is a Windows-only transitive dependency of cobra, not linked into Linux/macOS builds);
+  planned: go-fuzzyfinder — MIT. GPL-2.0-only code must not be added (incompatible with
+  Apache-2.0 dependencies).
 - External contributions: no CLA for now. If dual licensing (GPL + commercial) is ever
   considered, a CLA must be introduced before accepting contributions whose authors
   would otherwise have to be asked for relicensing consent.
