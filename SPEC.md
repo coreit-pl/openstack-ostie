@@ -225,7 +225,8 @@ export OS_IDENTITY_API_VERSION=3
 
 ### 4.2 Rules
 
-Before matching: strip `\r` at the end of the line (CRLF) and surrounding whitespace.
+Before matching: strip a UTF-8 BOM (first line only), `\r` at the end of the line (CRLF)
+and surrounding whitespace.
 
 | # | Pattern | Action |
 |---|---|---|
@@ -241,10 +242,14 @@ Before matching: strip `\r` at the end of the line (CRLF) and surrounding whites
 | 10 | `export X=…` where `X` does not start with `OS_` | warning, variable ignored |
 | 11 | `OS_*` variable with an empty value | not exported |
 | 12 | any other line | warning with line number, loading continues |
-| 13 | the same variable defined more than once | the last definition wins |
+| 13 | the same variable defined more than once | the last definition wins (a later empty definition removes the variable) |
+| 14 | unsupported syntax in an `OS_*` value: unterminated quote, text after the value other than a whitespace-separated `#` comment (e.g. `"a"b`, `a b`, `a; cmd`), or `" ' \ ; & \| < > ( ) { }` in an unquoted value | **error** with line number |
 
 Warnings go to stderr in the format `ostie: <file>:<line>: <description>`.
-An error (rule 9) prevents the given context from loading.
+An error (rules 9 and 14) prevents the given context from loading. Lines are matched
+in the order: rule 1, 2, 8, 7, 6, 3–5/10. Consequently a plain assignment without
+`export` (`OS_X=value`) falls under rule 12 (warning), and an `export` of a non-`OS_*`
+variable is ignored with a warning even if its value would violate rule 9.
 
 The variable name must match `^[A-Za-z_][A-Za-z0-9_]*$`.
 
@@ -387,8 +392,10 @@ internal/picker/    # TUI
 internal/info/      # info rendering (text/JSON)
 internal/execx/     # ostie exec
 internal/version/   # Version, Commit, Date — set via -ldflags at build time
-testdata/           # sample RC files
 ```
+
+Test fixtures live next to the tests, in each package's `testdata/` directory
+(e.g. `internal/rc/testdata/horizon-v3-openrc.sh`).
 
 Dependencies: `github.com/spf13/cobra` (CLI + completion), `golang.org/x/term`
 (password), `github.com/ktr0731/go-fuzzyfinder` (TUI).
