@@ -105,7 +105,9 @@ and put it in `~/.config/openstack/`:
 └── default.rc -> prod-waw.rc
 ```
 
-- Context name = file name without `.rc` or `-openrc.sh`.
+- Context name = file name without `.rc` or `-openrc.sh`. Allowed characters: letters,
+  digits and `. _ @ + -` (the name must start with a letter or digit); other files are
+  skipped with a warning.
 - Horizon does not put the region in the file name — if you have the same project in
   several regions, name the files yourself, e.g. `project-waw.rc`, `project-krk.rc`.
 - The directory can be changed with the `OSTIE_DIR` variable.

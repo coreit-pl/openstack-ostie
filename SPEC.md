@@ -44,7 +44,9 @@ License: GPL-3.0-or-later, Copyright (C) 2026 coreIT.pl (see §11)
 ${OSTIE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/openstack}
 ```
 
-`OSTIE_DIR` is mainly for tests and unusual setups.
+`OSTIE_DIR` is mainly for tests and unusual setups; a relative value is made absolute.
+A relative `XDG_CONFIG_HOME` is ignored, as the XDG Base Directory specification
+requires. A missing directory simply means there are no contexts.
 
 ### 2.2 Context discovery
 
@@ -52,9 +54,16 @@ ${OSTIE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/openstack}
   directory (non-recursive) whose name matches:
   - `*.rc` → context name = file name without `.rc`,
   - `*-openrc.sh` → context name = file name without `-openrc.sh`.
-- Other files (`clouds.yaml`, `secure.yaml`, …) are ignored.
+- Other files (`clouds.yaml`, `secure.yaml`, …), hidden files (`.*`), directories and
+  symlinks to directories are ignored silently.
+- A matching symlink whose target does not exist → **warning**, the entry is skipped.
+- Context names must match `^[A-Za-z0-9][A-Za-z0-9._@+-]*$` — safe in prompts, shell
+  completion and generated shell code; names cannot start with `-` (reserved for
+  `ostie ctx -`) and cannot contain glob characters. A file with an invalid name →
+  **warning**, skipped.
 - If two files yield the same context name (e.g. `a.rc` and `a-openrc.sh`), `ostie`
   reports an error naming both files.
+- Several contexts may be symlinks to the same file; each is listed under its own name.
 - Contexts are sorted alphabetically.
 
 ### 2.3 Default context — `default.rc`
@@ -62,16 +71,28 @@ ${OSTIE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/openstack}
 | State of `default.rc` | Behaviour |
 |---|---|
 | symlink to another context file | the default context is the symlink **target**; a `default` entry does **not** appear in the list; the prompt and `current` show the target name (e.g. `prod-waw`) |
-| symlink to a file outside the directory | treated as a regular file (context `default`) |
+| symlink to a file that is not a context (outside the directory, or a file not matching §2.2) | treated as a regular file (context `default`) |
 | regular file | a full context named `default`, which is also the default |
 | missing | no default context — starting a session opens the TUI |
 | broken symlink | error with a clear message |
+| directory, or symlink to a directory | error |
+
+- The target is matched first by the link text (relative to the directory, or
+  absolute), then by the fully resolved path. If several contexts resolve to the same
+  file and none is named directly by the link, the alphabetically first one is used.
+- When `default.rc` is a symlink to a context, the name `default` works as an **alias**
+  of that context wherever a context name is accepted (`ostie ctx default`,
+  `ostie info default`, `ostie exec default -- …`), although it is not listed.
+- `default.rc` and `default-openrc.sh` both yield the name `default`: if both exist and
+  `default.rc` is not a symlink to `default-openrc.sh`, that is a name conflict (error).
 
 ### 2.4 Login consistency
 
 While discovering contexts `ostie` compares `OS_USERNAME` across all files. If they
-differ, it prints a **warning** on stderr (the shared password will probably not
-work), but does not abort.
+differ, it prints a **warning** on stderr listing each username with its contexts
+(the shared password will probably not work), but does not abort. Contexts without
+`OS_USERNAME` and files that fail to parse are skipped by this check (parse errors are
+reported when the context is loaded).
 
 ## 3. Commands
 

@@ -104,7 +104,9 @@ i umieść go w `~/.config/openstack/`:
 └── default.rc -> prod-waw.rc
 ```
 
-- Nazwa kontekstu = nazwa pliku bez `.rc` lub `-openrc.sh`.
+- Nazwa kontekstu = nazwa pliku bez `.rc` lub `-openrc.sh`. Dozwolone znaki: litery,
+  cyfry i `. _ @ + -` (nazwa musi zaczynać się literą lub cyfrą); pozostałe pliki są
+  pomijane z ostrzeżeniem.
 - Horizon nie umieszcza regionu w nazwie pliku — jeśli masz ten sam projekt
   w kilku regionach, nazwij pliki sam, np. `projekt-waw.rc`, `projekt-krk.rc`.
 - Katalog można zmienić zmienną `OSTIE_DIR`.
