@@ -527,13 +527,3 @@ func TestParseErrorFails(t *testing.T) {
 		t.Errorf("stderr = %q, runs = %d, prompts = %d", h.stderr.String(), len(h.runs), len(h.prompts))
 	}
 }
-
-func TestPickUnavailable(t *testing.T) {
-	h := newHarness(t)
-	h.standardContexts()
-	h.app.Pick = pickUnavailable
-	h.expectCode(1, "ctx")
-	if !strings.Contains(h.stderr.String(), "available: dev, prod") {
-		t.Errorf("stderr = %q", h.stderr.String())
-	}
-}

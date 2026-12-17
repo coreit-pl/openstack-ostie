@@ -430,10 +430,21 @@ session.
 
 ## 6. TUI
 
-- Library: `github.com/ktr0731/go-fuzzyfinder` — works without fzf installed.
-- List of context names, fuzzy search, current context marked with `*`.
-- Preview pane: rendered `info` of the highlighted context (from the file).
-- The interface is drawn on `/dev/tty`.
+- Library: `github.com/ktr0731/go-fuzzyfinder` (tcell) — works without fzf installed.
+- Layout as in fzf: prompt `context> ` at the bottom, header
+  `Select an OpenStack context (Enter: switch, Esc: cancel)`, the list above it in
+  alphabetical order growing upwards, preview pane on the right.
+- Items: context names; the current context is marked with `*`, the default context
+  with a ` (default)` suffix (so typing "def" finds it).
+- Cursor: on the current context if there is one (Enter reloads it), otherwise on the
+  first item.
+- Fuzzy search (smart case), Enter selects, Esc / Ctrl+C / Ctrl+D cancel (exit code
+  130, nothing changes).
+- Preview pane: `info` of the highlighted context rendered from its file, without the
+  password line; parser warnings are listed below it, and a file that fails to parse
+  shows the error instead. Previews are computed once per selector run.
+- The interface is drawn on `/dev/tty`. Without a terminal → error suggesting
+  `ostie ctx <name>` with the list of available contexts (exit code 1).
 - If there is exactly one context — it is chosen without the TUI.
 - No contexts → error explaining where to put RC files.
 
@@ -538,7 +549,13 @@ messages are in English. The README has a Polish translation (`README.pl.md`).
   Apache-2.0, github.com/spf13/pflag — BSD-3-Clause, golang.org/x/term and
   golang.org/x/sys — BSD-3-Clause (github.com/inconshreveable/mousetrap — Apache-2.0 —
   is a Windows-only transitive dependency of cobra, not linked into Linux/macOS builds);
-  planned: go-fuzzyfinder — MIT. GPL-2.0-only code must not be added (incompatible with
+  github.com/ktr0731/go-fuzzyfinder — MIT, with its dependencies
+  github.com/gdamore/tcell/v2 and github.com/gdamore/encoding — Apache-2.0 (no NOTICE
+  files to redistribute), github.com/nsf/termbox-go,
+  github.com/mattn/go-runewidth, github.com/rivo/uniseg,
+  github.com/lucasb-eyer/go-colorful, github.com/ktr0731/go-ansisgr — MIT,
+  github.com/pkg/errors — BSD-2-Clause, golang.org/x/text — BSD-3-Clause.
+  GPL-2.0-only code must not be added (incompatible with
   Apache-2.0 dependencies).
 - External contributions: no CLA for now. If dual licensing (GPL + commercial) is ever
   considered, a CLA must be introduced before accepting contributions whose authors

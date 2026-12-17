@@ -65,6 +65,16 @@ func TestTextMinimal(t *testing.T) {
 	}
 }
 
+func TestTextOmitPassword(t *testing.T) {
+	var buf bytes.Buffer
+	if err := Text(&buf, Data{Context: "x", OmitPassword: true}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if buf.String() != "Context:   x\n" {
+		t.Errorf("Text = %q", buf.String())
+	}
+}
+
 func TestAbbreviateHome(t *testing.T) {
 	tests := []struct{ path, home, want string }{
 		{"/home/jan/a.rc", "/home/jan", "~/a.rc"},

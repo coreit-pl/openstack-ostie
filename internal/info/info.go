@@ -27,6 +27,9 @@ type Data struct {
 	PasswordSet bool
 	// Stale tells whether the RC file changed since it was loaded.
 	Stale bool
+	// OmitPassword leaves out the password line (used by the TUI preview,
+	// where the password state is not meaningful).
+	OmitPassword bool
 }
 
 // variables shown in dedicated fields; others are listed at the end.
@@ -63,9 +66,11 @@ func Text(w io.Writer, d Data, home string) error {
 	field("User", env["OS_USERNAME"])
 	field("Region", env["OS_REGION_NAME"])
 	field("Interface", env["OS_INTERFACE"])
-	if d.PasswordSet {
+	switch {
+	case d.OmitPassword:
+	case d.PasswordSet:
 		field("Password", "set")
-	} else {
+	default:
 		field("Password", "not set")
 	}
 	for _, k := range env.Keys() {

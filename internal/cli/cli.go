@@ -16,6 +16,7 @@ import (
 
 	"github.com/coreit-pl/openstack-ostie/internal/config"
 	"github.com/coreit-pl/openstack-ostie/internal/info"
+	"github.com/coreit-pl/openstack-ostie/internal/picker"
 	"github.com/coreit-pl/openstack-ostie/internal/rc"
 	"github.com/coreit-pl/openstack-ostie/internal/session"
 	"github.com/coreit-pl/openstack-ostie/internal/version"
@@ -56,16 +57,15 @@ func New() *App {
 		HomeDir:        os.UserHomeDir,
 		Executable:     os.Executable,
 		PromptPassword: session.PromptPassword,
-		Pick:           pickUnavailable,
+		Pick:           pick,
 		RunSession:     session.Run,
 	}
 }
 
-// pickUnavailable is used until the TUI is implemented.
-func pickUnavailable(cfg *config.Config, _ string) (config.Context, error) {
-	return config.Context{}, fmt.Errorf(
-		"interactive selection is not available yet; pass a context name: ostie ctx <name> (available: %s)",
-		strings.Join(cfg.Names(), ", "))
+// pick shows the terminal UI for choosing a context.
+func pick(cfg *config.Config, current string) (config.Context, error) {
+	home, _ := os.UserHomeDir()
+	return picker.New(home).Pick(cfg, current)
 }
 
 // Main runs ostie with the given arguments and returns the exit code.
