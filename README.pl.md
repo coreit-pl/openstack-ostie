@@ -153,6 +153,10 @@ ostie ctx dev-krk     # poza sesją: nowa sesja od razu w dev-krk
 exit                  # zakończenie sesji
 ```
 
+bash w sesji wczytuje `~/.bashrc`, a nie `~/.bash_profile`. Jeśli Twoje ustawienia są tylko
+w `~/.bash_profile` (częste na macOS), przenieś je do `~/.bashrc` i dodaj
+`[ -f ~/.bashrc ] && . ~/.bashrc` do `~/.bash_profile`.
+
 ### Przełączanie w sesji
 
 ```sh
@@ -205,12 +209,13 @@ ostie exec '*' -e -- openstack token issue         # -e: stop po pierwszym błę
 - `exec` nie zmienia kontekstu bieżącej sesji.
 - Kod wyjścia: taki jak polecenia (przy wielu kontekstach: 0, jeśli wszystkie się
   powiodły, w przeciwnym razie kod ostatniego nieudanego); 127, gdy polecenia nie
-  znaleziono; Ctrl+C przerywa całą pętlę.
+  znaleziono, 126, gdy nie da się go uruchomić; Ctrl+C w terminalu przerywa całą pętlę.
 
 **Skąd `exec` bierze hasło** (w tej kolejności):
 
 1. `--password-stdin` — pierwsza linia standardowego wejścia,
-   np. `pass show openstack | ostie exec prod-waw --password-stdin -- openstack server list`,
+   np. `pass show openstack | ostie exec prod-waw --password-stdin -- openstack server list`
+   (stdin musi być potokiem lub plikiem, nie terminalem),
 2. `OS_PASSWORD` ze środowiska — w sesji ostie zawsze jest ustawione,
 3. pytanie w terminalu,
 4. brak terminala (cron, CI) → błąd.

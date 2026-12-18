@@ -680,3 +680,15 @@ func TestReadLine(t *testing.T) {
 		}
 	}
 }
+
+func TestIsTerminal(t *testing.T) {
+	// The terminal case is checked end to end; here only non-terminals.
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if isTerminal(f) || isTerminal(strings.NewReader("x")) {
+		t.Error("a file or a reader is not a terminal")
+	}
+}

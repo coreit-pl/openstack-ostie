@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/coreit-pl/openstack-ostie/internal/config"
 	"github.com/coreit-pl/openstack-ostie/internal/execx"
@@ -546,6 +547,11 @@ func (a *App) runExec(patterns, command []string, exitEarly, passwordStdin bool)
 	var password string
 	switch {
 	case passwordStdin:
+		if isTerminal(a.Stdin) {
+			// Reading it here would echo the password on the screen.
+			return &usageError{errors.New("--password-stdin needs a pipe or a file on stdin; " +
+				"without the flag ostie asks for the password")}
+		}
 		password, err = readLine(a.Stdin)
 		if err != nil {
 			return fmt.Errorf("read password from stdin: %w", err)
@@ -604,4 +610,10 @@ func envFromEnviron(environ []string) rc.Env {
 		}
 	}
 	return env
+}
+
+// isTerminal reports whether r is a terminal.
+func isTerminal(r io.Reader) bool {
+	f, ok := r.(interface{ Fd() uintptr })
+	return ok && term.IsTerminal(int(f.Fd()))
 }

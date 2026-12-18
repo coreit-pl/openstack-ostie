@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -31,7 +32,7 @@ func loaded(t *testing.T, name, content string) *session.Loaded {
 
 func TestEnviron(t *testing.T) {
 	l := loaded(t, "prod", "export OS_AUTH_URL=https://prod/v3\nexport OS_PASSWORD=from-file\n")
-	base := []string{"PATH=/usr/bin", "OS_REGION_NAME=old", "OS_PASSWORD=old", "OSTIE_CONTEXT=dev", "OSTIE_SESSION_DIR=/s"}
+	base := []string{"PATH=/usr/bin", "OS_REGION_NAME=old", "OS_PASSWORD=old", "OSTIE_CONTEXT=dev", "OSTIE_SESSION_DIR=/s", "OSTIE_SHELL_PID=123"}
 	got := Environ(base, l, "pw")
 	want := []string{"PATH=/usr/bin", "OSTIE_SESSION_DIR=/s", "OS_AUTH_URL=https://prod/v3", "OS_PASSWORD=pw", "OSTIE_CONTEXT=prod"}
 	if !reflect.DeepEqual(got, want) {
@@ -81,11 +82,38 @@ func TestRunSingleContextExecs(t *testing.T) {
 func TestRunErrors(t *testing.T) {
 	l := loaded(t, "prod", "")
 	notFound := &Runner{
-		lookPath: func(string) (string, error) { return "", errors.New("nope") },
+		lookPath: func(string) (string, error) { return "", exec.ErrNotFound },
 		execve:   func(string, []string, []string, bool) error { t.Fatal("execve called"); return nil },
 	}
 	if code, err := notFound.Run(Options{Contexts: []*session.Loaded{l}, Command: []string{"nope"}}); code != 127 || err == nil || !strings.Contains(err.Error(), "command not found") {
 		t.Errorf("not found: %d, %v", code, err)
+	}
+
+	// Real lookups: a missing command, a file without execute permission
+	// and a directory.
+	dir := t.TempDir()
+	noexec := filepath.Join(dir, "noexec.sh")
+	if err := os.WriteFile(noexec, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	real := &Runner{
+		lookPath: exec.LookPath,
+		execve:   func(string, []string, []string, bool) error { t.Fatal("execve called"); return nil },
+	}
+	for _, tc := range []struct {
+		cmd  string
+		code int
+		msg  string
+	}{
+		{"ostie-no-such-command", 127, "ostie-no-such-command: command not found"},
+		{filepath.Join(dir, "missing"), 127, "command not found"},
+		{noexec, 126, noexec + ": permission denied"},
+		{dir, 126, dir + ": "},
+	} {
+		code, err := real.Run(Options{Contexts: []*session.Loaded{l}, Command: []string{tc.cmd}})
+		if code != tc.code || err == nil || !strings.Contains(err.Error(), tc.msg) {
+			t.Errorf("%s: %d, %v; want %d, %q", tc.cmd, code, err, tc.code, tc.msg)
+		}
 	}
 
 	failing := &Runner{
@@ -175,5 +203,35 @@ func TestRunMultipleKilledBySignal(t *testing.T) {
 	code, _, _ := runMulti(t, Options{Contexts: threeContexts(t)[:2], Command: []string{"sh", "-c", "kill -TERM $$"}})
 	if code != 128+15 {
 		t.Errorf("code = %d, want %d", code, 128+15)
+	}
+}
+
+func TestRunMultipleInterrupted(t *testing.T) {
+	// The command sends the signal to ostie (here: the test process), as the
+	// terminal does on Ctrl+C or Ctrl+\; the loop must stop with 128+N
+	// before the next context, without a Go crash on SIGQUIT.
+	for sig, code := range map[string]int{"INT": 130, "QUIT": 131} {
+		got, out, errOut := runMulti(t, Options{
+			Contexts: threeContexts(t),
+			Command:  []string{"sh", "-c", `echo "$OSTIE_CONTEXT"; kill -` + sig + ` $PPID; sleep 0.2`},
+		})
+		if got != code || out != "a\n" || errOut != "==> a\n" {
+			t.Errorf("SIG%s: code=%d out=%q stderr=%q, want %d after a", sig, got, out, errOut, code)
+		}
+	}
+}
+
+func TestRunMultipleChildInterrupted(t *testing.T) {
+	// A command killed by SIGINT/SIGQUIT means Ctrl+C or Ctrl+\ in the
+	// terminal, even if ostie's own copy of the signal is not delivered
+	// (here it is not sent at all): the loop stops.
+	for sig, code := range map[string]int{"INT": 130, "QUIT": 131} {
+		got, out, _ := runMulti(t, Options{
+			Contexts: threeContexts(t),
+			Command:  []string{"sh", "-c", `echo "$OSTIE_CONTEXT"; trap - ` + sig + `; kill -` + sig + ` $$`},
+		})
+		if got != code || out != "a\n" {
+			t.Errorf("SIG%s: code=%d out=%q, want %d after a", sig, got, out, code)
+		}
 	}
 }

@@ -461,6 +461,31 @@ func TestBashSession(t *testing.T) {
 	}
 }
 
+func TestBashSessionPromptCommandArray(t *testing.T) {
+	bash := requireShell(t, "bash")
+	probe, err := exec.Command(bash, "-c", `PROMPT_COMMAND=(a b); echo "${#PROMPT_COMMAND[@]}"`).Output()
+	if err != nil || strings.TrimSpace(string(probe)) != "2" {
+		t.Skip("bash without array PROMPT_COMMAND support (< 5.1)")
+	}
+	f := newSessionFixture(t)
+	// A theme in the second element rebuilds PS1 on every prompt.
+	f.writeHome(t, ".bashrc", "PROMPT_COMMAND=(true 'PS1=\"theme$ \"')\n")
+	l, err := Prepare(Options{Kind: Bash, ShellPath: bash, SessionDir: f.sessionDir, OstieBin: f.ostieBin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.run(t, l, nil, `for c in "${PROMPT_COMMAND[@]}"; do eval "$c"; done
+echo "N=${#PROMPT_COMMAND[@]}"
+echo "LAST=${PROMPT_COMMAND[-1]}"
+echo "PS1=$PS1"`)
+	want := map[string]string{"N": "3", "LAST": "_ostie_prompt", "PS1": "(os:old) theme$ "}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+}
+
 func TestBashSessionWithoutUserRC(t *testing.T) {
 	bash := requireShell(t, "bash")
 	f := newSessionFixture(t)

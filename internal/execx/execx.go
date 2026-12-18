@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -78,7 +79,8 @@ func execve(path string, argv, env []string, nullStdin bool) error {
 // error. With several contexts the command runs once per context, in order;
 // the result is 0 if all succeeded, otherwise the exit code of the last
 // failing command (or of the first one with ExitEarly). An error comes with
-// the exit code to use: 127 if the command was not found, 1 otherwise.
+// the exit code to use: 127 if the command was not found, 126 if it cannot be
+// executed, 1 otherwise.
 func (r *Runner) Run(o Options) (int, error) {
 	if len(o.Contexts) == 0 {
 		return 1, errors.New("no contexts")
@@ -88,7 +90,7 @@ func (r *Runner) Run(o Options) (int, error) {
 	}
 	path, err := r.lookPath(o.Command[0])
 	if err != nil {
-		return 127, fmt.Errorf("%s: command not found", o.Command[0])
+		return lookPathError(o.Command[0], err)
 	}
 
 	if len(o.Contexts) == 1 {
@@ -101,15 +103,55 @@ func (r *Runner) Run(o Options) (int, error) {
 	return r.runEach(path, o)
 }
 
+// lookPathError maps a failed command lookup to an exit code, following
+// shell conventions: 127 if there is no such command, 126 if it exists but
+// cannot be executed (no execute permission, a directory, found through a
+// relative $PATH entry).
+func lookPathError(name string, err error) (int, error) {
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+		return 127, fmt.Errorf("%s: command not found", name)
+	}
+	var ee *exec.Error
+	if errors.As(err, &ee) {
+		err = ee.Err
+	}
+	return 126, fmt.Errorf("%s: %w", name, err)
+}
+
+// interrupt reports whether s is sent by the terminal to the whole
+// foreground process group (Ctrl+C, Ctrl+\): the command already receives
+// it, so it is not forwarded, but it ends the loop.
+func interrupt(s os.Signal) bool {
+	return s == syscall.SIGINT || s == syscall.SIGQUIT
+}
+
 func (r *Runner) runEach(path string, o Options) (int, error) {
-	// Ctrl+C reaches the command directly (same process group) and also
-	// ends the loop; termination signals are forwarded to the command.
+	// Interrupts reach the command directly (same process group) and also
+	// end the loop; termination signals are forwarded to the command. A
+	// signal sent to ostie alone with kill(1) is therefore only forwarded if
+	// it is SIGTERM or SIGHUP.
 	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
+
+	// pending returns a signal received but not yet handled, if any.
+	pending := func() os.Signal {
+		select {
+		case s := <-sigs:
+			return s
+		default:
+			return nil
+		}
+	}
+	stopped := func(s os.Signal) int { return 128 + int(s.(syscall.Signal)) }
 
 	result := 0
 	for _, l := range o.Contexts {
+		// A signal that arrived between two commands ends the loop before
+		// the next one starts.
+		if s := pending(); s != nil {
+			return stopped(s), nil
+		}
 		fmt.Fprintf(o.Stderr, "==> %s\n", l.Context.Name)
 
 		cmd := exec.Command(path)
@@ -132,11 +174,24 @@ func (r *Runner) runEach(path string, o Options) (int, error) {
 			select {
 			case s := <-sigs:
 				got = s
-				if s != syscall.SIGINT {
+				if !interrupt(s) {
 					_ = cmd.Process.Signal(s)
 				}
 			case waitErr = <-done:
 				break wait
+			}
+		}
+		// The command may exit on Ctrl+C before ostie's own copy of the
+		// signal is delivered. A command killed by an interrupt signal means
+		// the user interrupted it (the usual convention for parents of
+		// interrupted children); a command that caught it and exited on its
+		// own takes long enough for the signal to be pending by now.
+		if got == nil {
+			got = pending()
+		}
+		if got == nil && cmd.ProcessState != nil {
+			if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() && interrupt(ws.Signal()) {
+				got = ws.Signal()
 			}
 		}
 
@@ -145,7 +200,7 @@ func (r *Runner) runEach(path string, o Options) (int, error) {
 			return 1, err
 		}
 		if got != nil {
-			return 128 + int(got.(syscall.Signal)), nil
+			return stopped(got), nil
 		}
 		if code != 0 {
 			result = code
@@ -157,14 +212,17 @@ func (r *Runner) runEach(path string, o Options) (int, error) {
 	return result, nil
 }
 
-// Environ builds the command's environment: base without OS_* variables and
-// OSTIE_CONTEXT, plus the context's variables, OS_PASSWORD and
-// OSTIE_CONTEXT.
+// Environ builds the command's environment: base without OS_* variables,
+// OSTIE_CONTEXT and OSTIE_SHELL_PID, plus the context's variables,
+// OS_PASSWORD and OSTIE_CONTEXT. Without OSTIE_SHELL_PID an ostie started by
+// the command never counts as invoked by the session shell, so it cannot
+// switch the session's context (with a single context the command keeps
+// ostie's PID, so its parent is the session shell).
 func Environ(base []string, l *session.Loaded, password string) []string {
 	out := make([]string, 0, len(base)+len(l.Result.Env)+2)
 	for _, kv := range base {
 		k, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(k, "OS_") || k == session.EnvContext {
+		if strings.HasPrefix(k, "OS_") || k == session.EnvContext || k == session.EnvShellPID {
 			continue
 		}
 		out = append(out, kv)

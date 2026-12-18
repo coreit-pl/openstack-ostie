@@ -178,9 +178,11 @@ ostie exec <ctx|pattern> [<ctx|pattern>...] [-e|--exit-early] [--password-stdin]
 - Runs `<cmd>` directly (no shell) with the environment: current environment
   **minus all `OS_*`**, **plus** the context variables, **plus** `OS_PASSWORD`.
   Does not change the context of the current session.
-- Also sets `OSTIE_CONTEXT=<name>` for the command. Other session variables
-  (`OSTIE_SESSION_DIR`, …) are passed through unchanged; `ostie ctx` run by the command
-  therefore counts as a nested shell (§5.5) and cannot change the session.
+- Also sets `OSTIE_CONTEXT=<name>` for the command and removes `OSTIE_SHELL_PID`.
+  Other session variables (`OSTIE_SESSION_DIR`, …) are passed through unchanged;
+  `ostie ctx` run by the command therefore counts as a nested shell (§5.5) and cannot
+  change the session. (Removing `OSTIE_SHELL_PID` matters with a single context: the
+  command keeps `ostie`'s PID, so its parent is the session shell itself.)
 - All matched contexts are loaded before anything runs: a context that fails to parse
   aborts with exit code 1. The command is resolved in `$PATH` once, up front: not
   found → `ostie: <cmd>: command not found`, exit code **127**; found but cannot be
@@ -199,16 +201,25 @@ signals and the exit code belong directly to the command.
 - by default all run; `ostie` exits 0 if all succeeded, otherwise with the code of the
   last failed command,
 - `-e` / `--exit-early` — stop after the first non-zero exit code (that code is returned),
-- Ctrl+C interrupts the current command and the **whole** loop (exit code 130);
-  SIGTERM/SIGHUP received by `ostie` are forwarded to the running command and also end
-  the loop (128+N). A command killed by a signal on its own (not via `ostie`) only
-  counts as a failure (128+N) and the loop continues,
+- Ctrl+C (and Ctrl+\\) interrupts the current command and the **whole** loop (exit
+  code 130, or 131). The terminal sends these signals to the whole foreground process
+  group, so the command already receives them and `ostie` does **not** forward them; it
+  only stops the loop, also when the signal arrives between two commands. A SIGINT sent
+  to `ostie` alone (`kill -INT <pid>`, `timeout -s INT`) therefore does not interrupt
+  the running command: the loop ends after it. SIGTERM/SIGHUP received by `ostie` are
+  forwarded to the running command and also end the loop (128+N). A command killed by
+  SIGINT or SIGQUIT is treated as interrupted by the user and also ends the loop (the
+  usual convention, as in shell loops; it also covers the moment before `ostie`'s own
+  copy of the signal is delivered). A command killed by another signal on its own (not
+  via `ostie`) only counts as a failure (128+N) and the loop continues,
 - with multiple contexts the commands share stdin (the first one may consume it).
 
 **Password source** (first match wins):
 
 1. `--password-stdin` — first line of stdin (without the trailing `\n`/`\r\n`);
-   the command then gets `/dev/null` as stdin. An empty first line → error.
+   the command then gets `/dev/null` as stdin. An empty first line → error. If stdin is
+   a terminal → usage error (exit code 2): the typed password would be echoed; without
+   the flag `ostie` asks for it with echo off.
 2. `OS_PASSWORD` present in the environment (inside an ostie session — always;
    outside — if someone set it, e.g. in CI).
 3. Interactive prompt on **`/dev/tty`** (not stdin — pipes to the command work normally).
@@ -351,7 +362,13 @@ generated file:
 1. sources `~/.bashrc` (if it exists),
 2. defines the `ostie` function and exports `OSTIE_SHELL_PID=$$` (§5.4),
 3. defines the prompt hook `_ostie_prompt` and appends it as the **last** command of
-   `PROMPT_COMMAND`.
+   `PROMPT_COMMAND`; if `PROMPT_COMMAND` is an array (bash 5.1+), as its last element.
+
+Only `~/.bashrc` is read (as for any interactive non-login bash): settings kept only in
+`~/.bash_profile` (common on macOS) are not loaded in the session. Reading
+`~/.bash_profile` is deliberately avoided, as it usually also runs login-time actions;
+users with such a setup should move the interactive settings to `~/.bashrc` and source it
+from `~/.bash_profile`.
 
 **zsh** — started as `zsh -i` with `ZDOTDIR=<session>/zsh`; the original `ZDOTDIR` is
 passed in `OSTIE_ORIG_ZDOTDIR` only if it was set (otherwise `OSTIE_ORIG_ZDOTDIR` is

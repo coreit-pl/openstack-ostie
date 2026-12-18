@@ -154,6 +154,10 @@ ostie ctx dev-krk     # outside a session: new session directly in dev-krk
 exit                  # end the session
 ```
 
+bash reads `~/.bashrc` in the session, not `~/.bash_profile`. If your settings live only
+in `~/.bash_profile` (common on macOS), move them to `~/.bashrc` and add
+`[ -f ~/.bashrc ] && . ~/.bashrc` to `~/.bash_profile`.
+
 ### Switching inside a session
 
 ```sh
@@ -204,13 +208,14 @@ ostie exec '*' -e -- openstack token issue         # -e: stop at the first failu
   `ostie exec prod-waw -- zsh -c 'my_alias'`.
 - `exec` does not change the context of the current session.
 - Exit code: that of the command (with several contexts: 0 if all succeeded, otherwise
-  that of the last failing one); 127 if the command is not found; Ctrl+C stops the
-  whole loop.
+  that of the last failing one); 127 if the command is not found, 126 if it cannot be
+  run; Ctrl+C in the terminal stops the whole loop.
 
 **Where `exec` gets the password from** (in this order):
 
 1. `--password-stdin` — the first line of standard input,
-   e.g. `pass show openstack | ostie exec prod-waw --password-stdin -- openstack server list`,
+   e.g. `pass show openstack | ostie exec prod-waw --password-stdin -- openstack server list`
+   (stdin must be a pipe or a file, not the terminal),
 2. `OS_PASSWORD` from the environment — always set inside an ostie session,
 3. a prompt in the terminal,
 4. no terminal (cron, CI) → error.
