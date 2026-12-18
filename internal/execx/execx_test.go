@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/coreit-pl/openstack-ostie/internal/config"
@@ -226,9 +227,18 @@ func TestRunMultipleChildInterrupted(t *testing.T) {
 	// terminal, even if ostie's own copy of the signal is not delivered
 	// (here it is not sent at all): the loop stops.
 	for sig, code := range map[string]int{"INT": 130, "QUIT": 131} {
+		script := `echo "$OSTIE_CONTEXT"; trap - ` + sig + `; kill -` + sig + ` $$`
+		// A signal ignored when the tests start (as in some CI jobs) stays
+		// ignored in sh, which then cannot be killed by it.
+		probe := exec.Command("sh", "-c", script)
+		_ = probe.Run()
+		if ws, ok := probe.ProcessState.Sys().(syscall.WaitStatus); !ok || !ws.Signaled() {
+			t.Logf("SIG%s: skipped, sh is not killed by it here (ignored signal?)", sig)
+			continue
+		}
 		got, out, _ := runMulti(t, Options{
 			Contexts: threeContexts(t),
-			Command:  []string{"sh", "-c", `echo "$OSTIE_CONTEXT"; trap - ` + sig + `; kill -` + sig + ` $$`},
+			Command:  []string{"sh", "-c", script},
 		})
 		if got != code || out != "a\n" {
 			t.Errorf("SIG%s: code=%d out=%q, want %d after a", sig, got, out, code)

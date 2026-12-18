@@ -463,8 +463,8 @@ func TestBashSession(t *testing.T) {
 
 func TestBashSessionPromptCommandArray(t *testing.T) {
 	bash := requireShell(t, "bash")
-	probe, err := exec.Command(bash, "-c", `PROMPT_COMMAND=(a b); echo "${#PROMPT_COMMAND[@]}"`).Output()
-	if err != nil || strings.TrimSpace(string(probe)) != "2" {
+	probe, err := exec.Command(bash, "-c", `(( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )) && echo yes`).Output()
+	if err != nil || strings.TrimSpace(string(probe)) != "yes" {
 		t.Skip("bash without array PROMPT_COMMAND support (< 5.1)")
 	}
 	f := newSessionFixture(t)

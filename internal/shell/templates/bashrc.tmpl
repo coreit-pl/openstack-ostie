@@ -23,9 +23,11 @@ _ostie_prompt() {
   return $_ostie_rc
 }
 # Since bash 5.1 PROMPT_COMMAND may be an array (all elements run, in order):
-# then the hook becomes its last element.
+# then the hook becomes its last element. Older bash runs only the first
+# element, so the hook is appended to it.
 _ostie_decl=$(declare -p PROMPT_COMMAND 2>/dev/null)
-if [[ ${_ostie_decl%% PROMPT_COMMAND*} == "declare -"*a* ]]; then
+if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )) &&
+  [[ ${_ostie_decl%% PROMPT_COMMAND*} == "declare -"*a* ]]; then
   PROMPT_COMMAND+=(_ostie_prompt)
 else
   PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND$'\n'}_ostie_prompt"
