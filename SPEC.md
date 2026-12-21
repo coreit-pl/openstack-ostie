@@ -1,6 +1,6 @@
 # ostie — specification
 
-Status: **approved for implementation (MVP)**
+Status: **implemented** (MVP, released as 0.1.0)
 Document version: 1.1 (2026-12-17)
 Repository / Go module: `github.com/coreit-pl/openstack-ostie`
 License: GPL-3.0-or-later, Copyright (C) 2026 coreIT.pl (see §11)

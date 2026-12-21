@@ -15,8 +15,10 @@ OpenStack password for jan.kowalski: ********
 (os:dev-krk) $ exit                  # koniec sesji — hasło znika razem z nią
 ```
 
-> **Status:** wszystkie funkcje MVP są zaimplementowane; nie opublikowano jeszcze żadnego
-> wydania. Pełna specyfikacja zachowania (po angielsku): [SPEC.md](SPEC.md).
+> **Status:** wczesne wydanie (0.x). Wszystko, co tu opisano, działa, ale komendy, flagi
+> i format wyjścia mogą się jeszcze zmienić przed wersją 1.0.0 — przy aktualizacji zajrzyj
+> do [informacji o wydaniach](https://github.com/coreit-pl/openstack-ostie/releases).
+> Pełna specyfikacja zachowania (po angielsku): [SPEC.md](SPEC.md).
 
 ## Jak to działa
 

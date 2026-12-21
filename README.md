@@ -15,7 +15,9 @@ OpenStack password for jan.kowalski: ********
 (os:dev-krk) $ exit                  # end of session — the password goes away with it
 ```
 
-> **Status:** all MVP features are implemented; no release has been published yet.
+> **Status:** early release (0.x). Everything described here works, but commands, flags
+> and output may still change before 1.0.0 — check the
+> [release notes](https://github.com/coreit-pl/openstack-ostie/releases) when upgrading.
 > Full behaviour specification: [SPEC.md](SPEC.md).
 
 ## How it works
